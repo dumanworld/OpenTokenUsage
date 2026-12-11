@@ -53,6 +53,26 @@ export function useTokenRates(enabled: boolean): Record<string, number> {
   return enabled ? rates : NO_RATES
 }
 
+// A missing live signal after activity is our completion signal. Never start blue on launch.
+export function activityDots(raw: Record<string, string>, ended: Map<string, number>, now: number) {
+  const dots: Record<string, AgentActivity> = {}
+  for (const [id, state] of Object.entries(raw)) {
+    if (state !== "busy" && state !== "waiting") continue
+    dots[id] = state
+    ended.set(id, Infinity)
+  }
+  for (const [id, time] of ended) {
+    if (dots[id]) continue
+    const end = time === Infinity ? now : time
+    if (now - end >= 30_000) ended.delete(id)
+    else {
+      ended.set(id, end)
+      dots[id] = "done"
+    }
+  }
+  return dots
+}
+
 function sameActivity(a: Record<string, AgentActivity>, b: Record<string, AgentActivity>) {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
@@ -66,18 +86,22 @@ export function useAgentActivity(enabled: boolean): Record<string, AgentActivity
   const [activity, setActivity] = useState(NONE)
   const tick = useNowTicker({ enabled, intervalMs: AGENT_ACTIVITY_POLL_MS, pauseWhenHidden: false })
   const failedRef = useRef(false)
+  const ended = useRef(new Map<string, number>())
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) {
+      ended.current.clear()
+      setActivity(NONE)
+      return
+    }
     let cancelled = false
     invoke<Record<string, string>>("agent_activity")
       .then((raw) => {
         failedRef.current = false
-        const next = Object.fromEntries(
-          Object.entries(raw).filter((entry): entry is [string, AgentActivity] => entry[1] === "busy" || entry[1] === "waiting")
-        )
+        if (cancelled) return
+        const next = activityDots(raw, ended.current, Date.now())
         // Same answer: keep the object, or the strip and widgets would draw again every 5 s.
-        if (!cancelled) setActivity((current) => (sameActivity(current, next) ? current : next))
+        setActivity((current) => (sameActivity(current, next) ? current : next))
       })
       .catch((error) => {
         if (!failedRef.current) console.error("Failed to read agent activity:", error)

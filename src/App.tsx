@@ -259,13 +259,10 @@ function App() {
     pluginsMeta,
     pluginSettings,
     pluginStates,
-    displayMode,
-    logoColors: trayLogoColors,
     style: taskbarStripStyle,
     themeMode,
     activity: agentActivity,
     focus: followed,
-    rates: tokenRates,
     hidden: stripIdle,
   })
 

@@ -286,7 +286,7 @@ export function makeTrayBarsSvg(args: {
   return parts.join("")
 }
 
-export async function rasterizeSvgToRgba(svg: string, widthPx: number, heightPx: number): Promise<Uint8Array> {
+export async function rasterizeSvgToRgba(svg: string, widthPx: number, heightPx: number, samples = 1): Promise<Uint8Array> {
   const blob = new Blob([svg], { type: "image/svg+xml" })
   const url = URL.createObjectURL(blob)
   try {
@@ -302,21 +302,48 @@ export async function rasterizeSvgToRgba(svg: string, widthPx: number, heightPx:
     await loaded
 
     const canvas = document.createElement("canvas")
-    canvas.width = widthPx
-    canvas.height = heightPx
+    canvas.width = widthPx * samples
+    canvas.height = heightPx * samples
 
     const ctx = canvas.getContext("2d")
     if (!ctx) throw new Error("Canvas 2D context missing")
 
-    // Clear to transparent; template icons use alpha as mask.
-    ctx.clearRect(0, 0, widthPx, heightPx)
-    ctx.drawImage(img, 0, 0, widthPx, heightPx)
-
-    const imageData = ctx.getImageData(0, 0, widthPx, heightPx)
-    return rgbaToImageDataBytes(imageData.data)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    if (samples === 1) return rgbaToImageDataBytes(rgba)
+    return averageRgba(rgba, widthPx, heightPx, samples)
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+// Include every source sample. A single filtered draw can skip pixels when shrinking 8:1.
+export function averageRgba(source: Uint8ClampedArray, width: number, height: number, samples: number) {
+  const result = new Uint8Array(width * height * 4)
+  const stride = width * samples * 4
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let r = 0, g = 0, b = 0, alpha = 0
+      for (let sy = 0; sy < samples; sy++) {
+        let i = (y * samples + sy) * stride + x * samples * 4
+        for (let sx = 0; sx < samples; sx++, i += 4) {
+          const a = source[i + 3]!
+          r += source[i]! * a
+          g += source[i + 1]! * a
+          b += source[i + 2]! * a
+          alpha += a
+        }
+      }
+      const out = (y * width + x) * 4
+      if (alpha > 0) {
+        result[out] = Math.round(r / alpha)
+        result[out + 1] = Math.round(g / alpha)
+        result[out + 2] = Math.round(b / alpha)
+        result[out + 3] = Math.round(alpha / (samples * samples))
+      }
+    }
+  }
+  return result
 }
 
 export async function renderTrayBarsIcon(args: {

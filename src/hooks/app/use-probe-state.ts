@@ -1,9 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { PluginOutput } from "@/lib/plugin-types"
+import type { MetricLine, PluginOutput } from "@/lib/plugin-types"
 import type { PluginState } from "@/hooks/app/types"
 
 type UseProbeStateArgs = {
   onProbeResult?: () => void
+}
+
+export function geminiOnly(lines: MetricLine[], now: number, previous: MetricLine[] = []): MetricLine[] {
+  const visible = lines.filter(line => line.type !== "progress" || ["Session", "Weekly", "Argon Weekly"].includes(line.label))
+  if (visible.some(line => line.type === "progress" && line.label === "Weekly")) return visible
+  // The legacy model endpoint labels even multi-day Gemini limits as Session.
+  // Keep the inferred period when that same reset enters its last five hours.
+  return visible.map(line => {
+    if (line.type !== "progress" || line.label !== "Session" || !line.resetsAt) return line
+    const remaining = Date.parse(line.resetsAt) - now
+    const known = previous.some(old => old.type === "progress" && old.label === "Weekly" && old.resetsAt === line.resetsAt)
+    const week = 7 * 24 * 3_600_000
+    return remaining > 0 && remaining <= week && (remaining > 5 * 3_600_000 || known)
+      ? { ...line, label: "Weekly", periodDurationMs: week }
+      : line
+  })
 }
 
 export function useProbeState({ onProbeResult }: UseProbeStateArgs) {
@@ -83,10 +99,13 @@ export function useProbeState({ onProbeResult }: UseProbeStateArgs) {
       const now = Date.now()
       updatePluginStates((prev) => {
         const existing = prev[output.providerId]
+        const data = output.providerId === "antigravity"
+          ? { ...output, lines: geminiOnly(output.lines, output.staleSince ?? now, existing?.data?.lines) }
+          : output
         return {
           ...prev,
           [output.providerId]: {
-            data: errorMessage ? (existing?.data ?? null) : output,
+            data: errorMessage ? (existing?.data ?? null) : data,
             loading: false,
             error: errorMessage,
             lastManualRefreshAt: !errorMessage && isManual

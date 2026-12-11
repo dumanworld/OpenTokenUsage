@@ -355,7 +355,7 @@ fn codex_live_logs(
 
 fn codex_session(modified: SystemTime, path: &Path, now: SystemTime) -> LiveSession {
     let tail = read_tail(path, CODEX_TAIL_BYTES);
-    let (finished, cwd) = codex_tail_state(&tail);
+    let (state, cwd) = codex_tail_state(&tail);
     let cwd = cwd.or_else(|| codex_first_cwd(path)).unwrap_or_default();
     let quiet = now.duration_since(modified).unwrap_or_default() > CODEX_BUSY;
     let (model, effort) = codex_model(&tail);
@@ -369,7 +369,14 @@ fn codex_session(modified: SystemTime, path: &Path, now: SystemTime) -> LiveSess
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Codex".into()),
         cwd,
-        status: Some(if finished || quiet { "idle" } else { "busy" }.into()),
+        status: Some(
+            if quiet && state == "busy" {
+                "idle"
+            } else {
+                state
+            }
+            .into(),
+        ),
         context_percent: codex_context_percent(&tail),
         cache_expires_at: None,
         model,
@@ -459,8 +466,8 @@ fn read_tail(path: &Path, bytes: u64) -> String {
 /// From a Codex log's last lines: whether its last turn ended (`task_complete`, an aborted turn, or
 /// the assistant's final answer; a newer user message or step starts a new one) and the folder the
 /// newest `turn_context` names. As TaskbarQuota (MIT) reads it.
-fn codex_tail_state(tail: &str) -> (bool, Option<String>) {
-    let mut finished = None;
+fn codex_tail_state(tail: &str) -> (&'static str, Option<String>) {
+    let mut state = None;
     let mut cwd = None;
     for line in tail.lines().rev() {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -470,24 +477,38 @@ fn codex_tail_state(tail: &str) -> (bool, Option<String>) {
         if cwd.is_none() {
             cwd = payload["cwd"].as_str().map(str::to_owned);
         }
-        if finished.is_none() {
+        if state.is_none() {
             let final_answer = payload["phase"] == "final_answer";
-            finished = match payload["type"].as_str() {
-                Some("task_complete" | "turn_aborted") => Some(true),
-                Some("message") if payload["role"] == "assistant" && final_answer => Some(true),
+            state = match payload["type"].as_str() {
+                Some("task_complete" | "turn_aborted") => Some("idle"),
+                Some("function_call")
+                    if matches!(
+                        payload["name"].as_str(),
+                        Some(
+                            "request_user_input"
+                                | "request_user_input_async"
+                                | "functions.request_user_input"
+                                | "functions.request_user_input_async"
+                        )
+                    ) =>
+                {
+                    Some("waiting")
+                }
+                Some("function_call_output" | "task_started") => Some("busy"),
+                Some("message") if payload["role"] == "assistant" && final_answer => Some("idle"),
                 Some(
                     "user_message" | "agent_reasoning" | "reasoning" | "function_call"
                     | "custom_tool_call",
-                ) => Some(false),
-                _ if final_answer => Some(true),
+                ) => Some("busy"),
+                _ if final_answer => Some("idle"),
                 _ => None,
             };
         }
-        if finished.is_some() && cwd.is_some() {
+        if state.is_some() && cwd.is_some() {
             break;
         }
     }
-    (finished.unwrap_or(false), cwd)
+    (state.unwrap_or("busy"), cwd)
 }
 
 /// The folder in a log's first line (`session_meta`), when that line fits the head read.
@@ -589,8 +610,9 @@ pub async fn live_sessions(
     .map_err(|e| e.to_string())
 }
 
-/// What each Claude/Codex card's sessions are doing, for the dot on the strip's and widgets' logos:
-/// "waiting" (one asks the user) before "busy" (one works). Cards with neither are left out.
+#[path = "desktop_activity.rs"]
+mod desktop_activity;
+
 #[tauri::command]
 pub async fn agent_activity(
     state: tauri::State<'_, Mutex<AppState>>,
@@ -599,13 +621,15 @@ pub async fn agent_activity(
     tauri::async_runtime::spawn_blocking(move || {
         let now = SystemTime::now();
         let codex = codex_logs(&logins, now);
-        logins
+        let mut activity: HashMap<String, String> = logins
             .iter()
             .filter_map(|(id, cli, dirs)| {
                 let activity = activity_of(&sessions_for(cli, dirs, &codex, now))?;
                 Some((id.clone(), activity.to_owned()))
             })
-            .collect()
+            .collect();
+        desktop_activity::update(&mut activity);
+        activity
     })
     .await
     .map_err(|e| e.to_string())
@@ -991,7 +1015,15 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_session_outranks_a_busy_one() {
+    fn codex_question_clears_after_answer() {
+        let question = r#"{"payload":{"type":"function_call","name":"request_user_input"}}"#;
+        assert_eq!(codex_tail_state(question).0, "waiting");
+        let answer = r#"{"payload":{"type":"function_call_output"}}"#;
+        assert_eq!(codex_tail_state(&format!("{question}\n{answer}")).0, "busy");
+    }
+
+    #[test]
+    fn waiting_takes_priority_over_busy() {
         let session = |status: &str| LiveSession {
             id: status.into(),
             name: String::new(),

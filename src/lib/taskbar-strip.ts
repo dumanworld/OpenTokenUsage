@@ -41,13 +41,12 @@ export type TaskbarStripItem = {
   dot?: string
 }
 
-/** What a card's live sessions do (`agent_activity`): one waits for the user, or one works. */
-export type AgentActivity = "busy" | "waiting"
+export type AgentActivity = "busy" | "waiting" | "done"
 
-/** Windows' own success green and caution yellow, each as it reads on a light or a dark taskbar. */
-const ACTIVITY_COLORS: Record<AgentActivity, { light: string; dark: string }> = {
+export const ACTIVITY_COLORS: Record<AgentActivity, { light: string; dark: string }> = {
   busy: { light: "#0F7B0F", dark: "#6CCB5F" },
-  waiting: { light: "#9D5D00", dark: "#FCE100" },
+  waiting: { light: "#9D5D00", dark: "#FFA640" },
+  done: { light: "#0067C0", dark: "#62B5FF" },
 }
 
 /**

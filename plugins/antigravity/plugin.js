@@ -12,10 +12,9 @@
     "https://cloudcode-pa.googleapis.com",
     "https://daily-cloudcode-pa.googleapis.com",
   ]
-  // The User-Agent of the Antigravity client itself. A bare "antigravity" gets a summary without
-  // the Gemini group and an old model list with every quota full, so the card showed 0% used
-  // however much was spent (seen 2026-11-11 with Antigravity 2.31.1; upstream sends the same shape).
-  var CLOUD_USER_AGENT = "antigravity/2.31.1 (aidev_client; os_type=windows; arch=amd64)"
+  // Google returned both Gemini windows for Hub, but only the third-party pool
+  // for aidev_client with the same account on 2026-12-05.
+  var CLOUD_USER_AGENT = "antigravity/hub/2.25.0 windows/amd64"
   var LOAD_CODE_ASSIST_PATH = "/v1internal:loadCodeAssist"
   var FETCH_MODELS_PATH = "/v1internal:fetchAvailableModels"
   var RETRIEVE_QUOTA_PATH = "/v1internal:retrieveUserQuota"

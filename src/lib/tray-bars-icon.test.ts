@@ -6,9 +6,16 @@ vi.mock("@tauri-apps/api/image", () => ({
   },
 }))
 
-import { getTrayIconSizePx, makeTrayBarsSvg, renderTrayBarsIcon } from "@/lib/tray-bars-icon"
+import { averageRgba, getTrayIconSizePx, makeTrayBarsSvg, renderTrayBarsIcon } from "@/lib/tray-bars-icon"
 
 describe("tray-bars-icon", () => {
+  it("averages subpixel coverage without darkening a translucent logo edge", () => {
+    const samples = new Uint8ClampedArray(4 * 2 * 4)
+    samples.set([240, 240, 240, 255], 0)
+    samples.set([240, 240, 240, 255], 16)
+    samples.set([240, 240, 240, 255], 24)
+    expect([...averageRgba(samples, 2, 1, 2)]).toEqual([240, 240, 240, 128, 240, 240, 240, 64])
+  })
   it("getTrayIconSizePx scales from the 32pt tray base size", () => {
     expect(getTrayIconSizePx(1)).toBe(32)
     expect(getTrayIconSizePx(2)).toBe(64)
